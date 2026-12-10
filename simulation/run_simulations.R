@@ -44,25 +44,33 @@ googlesheets4::gs4_deauth()
 
 # Create starter pop ------------------------------------------------------
 
-# Set size of initial population
-size_opop <-  50000
+uneven_shares <- list(group = c("A" = 0.85, "B" = 0.15))
+even_shares <- list(group = c("A" = 0.5, "B" = 0.5))
 
-# Create data.frame with 14 columns and nrows = size_opop
-presim_opop <- setNames(data.frame(matrix(data = 0, ncol = 14, nrow = size_opop)), 
-                        c("pid","fem","group","nev","dob","mom","pop",
-                          "nesibm","nesibp","lborn","marid","mstat","dod",
-                          "fmult")) |>
-  as_tibble()
+# Run for 100 years to establish stable population characteristics with 
+# no intermarriage allowed
+model_base <- hammel_model() |>
+  set_fertility(usa_2000_fertility) |>
+  set_mortality(usa_2000_mortality) |>
+  set_union_formation(
+    "on_demand",
+    matching = age_gap_matching_model(
+        2, 5, group_exogamy = list(group = c("A:B" = NA)
+      )
+    )
+  )
 
-# Add pid 1:sizeopop
-presim_opop$pid <- 1:size_opop
+pop_uneven_start <- model_base |>
+  set_population(generate_uniform_population(100000, groups = uneven_shares)) |>
+  hammel::run_simulation(100, seed = 39)
 
-# Add sex randomly
-presim_opop$fem <- sample(0:1, nrow(presim_opop), replace = TRUE)
+summary(pop_uneven_start)
 
-# Add random dates of birth (max age around 70)
-presim_opop$dob <- sample(360:1200, nrow(presim_opop), replace = TRUE)
+pop_even_start <- model_base |>
+  set_population(generate_uniform_population(100000, groups = even_shares)) |>
+  hammel::run_simulation(100, seed = 39)
 
+summary(pop_even_start)
 
 # Run the sims ------------------------------------------------------------
 
