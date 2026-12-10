@@ -34,4 +34,5 @@ package.check <- lapply(packages, FUN = function(x) {
 # worth it.
 if(!require(rsocsim)) {
   devtools::install_github("AaronGullickson/hammel")
+  library(hammel)
 }
