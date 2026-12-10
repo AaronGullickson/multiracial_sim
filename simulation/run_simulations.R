@@ -38,7 +38,8 @@ model_base <- hammel_model() |>
         2, 5, group_exogamy = list(group = c("A:B" = NA)
       )
     )
-  )
+  ) |>
+  set_groups(group = group(categories = c("A", "B", "AB"), ancestry = TRUE))
 
 pop_uneven_start <- model_base |>
   set_population(generate_uniform_population(100000, groups = uneven_shares)) |>
@@ -51,6 +52,11 @@ pop_even_start <- model_base |>
   hammel::run_simulation(100, seed = 39)
 
 summary(pop_even_start)
+
+start_pops <- list(
+  uneven = pop_uneven_start,
+  even = pop_even_start
+)
 
 # Build simulation matching models --------------------------------------------
 
@@ -92,22 +98,57 @@ matching_models_progress <- tibble(
   model      = m
 )
 
-# Run the sims ------------------------------------------------------------
-
 trends <- list(
   progress = matching_models_progress,
   plateau = matching_models_plateau
 )
 
-start_pops <- list(
-  uneven = pop_uneven_start,
-  even = pop_even_start
+# Build the ancestry models -----------------------------------------------
+
+# Build a function factory to create each function identically but with 
+# different 
+make_group_inheritance <- function(coefficients) {
+  force(coefficients)
+
+  function(child_ancestry, mother_group, father_group, ...) {
+    if (is.na(father_group) || mother_group == father_group) {
+      return(mother_group)
+    }
+    
+    # unknown ancestry *shouldn't* happen but just to be safe lets 
+    # clean it out
+    known <- 1 - child_ancestry[["unknown"]]
+    if (known <= 0) {
+      return(mother_group)
+    }
+    prop_A <- child_ancestry[["A"]] / known
+
+    # Columns are the intercept, linear, quadratic, and cubic terms.
+    terms <- c(1, prop_A, prop_A^2, prop_A^3)
+    logits <- drop(coefficients %*% terms)
+    weights <- exp(logits - max(logits))
+
+    sample(rownames(coefficients), size = 1, prob = weights)
+  }
+}
+
+coefficient_scenarios <- list(
+  high_resilient = rbind(
+    A  = c(-5.138, 11.880, -15.300,  9.553),
+    B  = c( 0.949, -9.390,  11.935, -8.483),
+    AB = c( 0,      0,      0,      0)
+  )
+  # Add other fitted coefficient matrices as named entries here.
 )
+
+inheritance_rules <- map(coefficient_scenarios, make_group_inheritance)
+
+# Run the sims ------------------------------------------------------------
 
 scenarios <- expand.grid(
   trend = names(trends),
   start_pop = names(start_pops),
-  #ancestry = names(ancestry_rules),
+  inheritance = names(inheritance_rules),
   stringsAsFactors = FALSE
 )
 scenarios$id <- with(scenarios, paste(trend, start_pop, sep = "_"))
@@ -117,14 +158,21 @@ for(i in seq_len(nrow(scenarios))) {
   scenario <- scenarios[i,]
   matching <- trends[[scenario$trend]]
   pop_init <- start_pops[[scenario$start_pop]]
+  inheritance = inheritance_rules[[scenario$inheritance]]
 
   results[[scenario$id]] <- hammel_model() |>
     set_fertility(usa_2000_fertility) |>
     set_mortality(usa_2000_mortality) |>
     set_union_formation("on_demand", matching = matching) |>
+    set_groups(
+      group = group(
+        categories = c("A", "B", "AB"), 
+        ancestry = TRUE, 
+        inheritance = group_inheritance("custom", fun = inheritance)
+      )
+    ) |>
     set_population(pop_init) |>
     hammel::run_simulation(200, seed = 39)
-
 }
 
 
