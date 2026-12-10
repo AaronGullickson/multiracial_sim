@@ -53,7 +53,7 @@ pop_even_start <- model_base |>
 
 summary(pop_even_start)
 
-start_pops <- list(
+pop_shares <- list(
   uneven = pop_uneven_start,
   even = pop_even_start
 )
@@ -98,7 +98,7 @@ matching_models_progress <- tibble(
   model      = m
 )
 
-trends <- list(
+mar_trends <- list(
   progress = matching_models_progress,
   plateau = matching_models_plateau
 )
@@ -106,11 +106,12 @@ trends <- list(
 # Build the ancestry models -----------------------------------------------
 
 # Build a function factory to create each function identically but with 
-# different 
+# different
 make_group_inheritance <- function(coefficients) {
   force(coefficients)
 
   function(child_ancestry, mother_group, father_group, ...) {
+    # if the mother and father group are the same, then return that group
     if (is.na(father_group) || mother_group == father_group) {
       return(mother_group)
     }
@@ -137,44 +138,76 @@ coefficient_scenarios <- list(
     A  = c(-5.138, 11.880, -15.300,  9.553),
     B  = c( 0.949, -9.390,  11.935, -8.483),
     AB = c( 0,      0,      0,      0)
+  ),
+  high_decay = rbind(
+    A  = c(-0.791, -11.419, 23.398, -8.354),
+    B  = c( 2.740,  -9.331, -4.510, 10.600),
+    AB = c( 0,      0,      0,      0)
+  ),
+  low_resilient = rbind(
+    A  = c(-4.406, 14.628, -17.262,  8.615),
+    B  = c( 1.560, -5.444,   6.969, -7.389),
+    AB = c( 0,      0,      0,      0)
+  ),
+  low_decay = rbind(
+    A  = c(-1.308, -0.830,  6.227, -0.784),
+    B  = c( 3.153, -7.677, -0.257,  3.771),
+    AB = c( 0,      0,      0,      0)
+  ),
+  total_rigid = rbind(
+    A  = c(-8, 0, 0, 0),
+    B  = c(-8, 0, 0, 0),
+    AB = c( 0, 0, 0, 0)
   )
-  # Add other fitted coefficient matrices as named entries here.
 )
 
 inheritance_rules <- map(coefficient_scenarios, make_group_inheritance)
 
 # Run the sims ------------------------------------------------------------
 
-scenarios <- expand.grid(
-  trend = names(trends),
-  start_pop = names(start_pops),
-  inheritance = names(inheritance_rules),
-  stringsAsFactors = FALSE
-)
-scenarios$id <- with(scenarios, paste(trend, start_pop, sep = "_"))
-results <- setNames(vector("list", nrow(scenarios)), scenarios$id)
-
-for(i in seq_len(nrow(scenarios))) {
-  scenario <- scenarios[i,]
-  matching <- trends[[scenario$trend]]
-  pop_init <- start_pops[[scenario$start_pop]]
-  inheritance = inheritance_rules[[scenario$inheritance]]
-
-  results[[scenario$id]] <- hammel_model() |>
+# set up a custom function to run each scenario from a given mar_trend,
+# pop-share, and inheritance name
+run_scenario <- function(mar_trend, pop_share, inheritance) {
+  hammel_model() |>
     set_fertility(usa_2000_fertility) |>
     set_mortality(usa_2000_mortality) |>
-    set_union_formation("on_demand", matching = matching) |>
+    set_union_formation("on_demand", matching = mar_trends[[mar_trend]]) |>
     set_groups(
       group = group(
-        categories = c("A", "B", "AB"), 
-        ancestry = TRUE, 
-        inheritance = group_inheritance("custom", fun = inheritance)
+        categories = c("A", "B", "AB"),
+        ancestry = TRUE,
+        inheritance = group_inheritance(
+          "custom",
+          fun = inheritance_rules[[inheritance]]
+        )
       )
     ) |>
-    set_population(pop_init) |>
+    set_population(pop_shares[[pop_share]]) |>
     hammel::run_simulation(200, seed = 39)
 }
 
+# now set up all possible scenarios in a grid
+scenarios <- expand_grid(
+  mar_trend = names(mar_trends),
+  pop_share = names(pop_shares),
+  inheritance = names(inheritance_rules)
+)
+
+# now run the scenarios
+scenarios$simulation <- pmap(scenarios, run_scenario)
+
+# we should be able to calculate within each simulation and then unnest results
+# as an example: group shares by year
+# scenarios |>
+#   mutate(counts = map(simulation, \(sim) {
+#     calculate_population_size(sim, 100:300, by = "group")
+#   })
+# ) |>
+#   select(-simulation) |>
+#   unnest(counts) |>
+#   group_by(mar_trend, pop_share, inheritance, time) |>
+#   mutate(share = population / sum(population)) |>
+#   ungroup()
 
   # # Prepare diagnostic report within a try/catch
   # tryCatch({
@@ -197,3 +230,4 @@ for(i in seq_len(nrow(scenarios))) {
   #       append = TRUE)
   # })
 
+saveRDS(scenarios, file = here("data", "data_constructed", "simulations.rds"))
